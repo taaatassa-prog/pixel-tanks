@@ -137,10 +137,16 @@ function connectRoom(code){
   socket.onopen=()=>socket.send(JSON.stringify({type:code?'join':'create',code}));
   socket.onmessage=(ev)=>{
    let m;try{m=JSON.parse(ev.data)}catch{return}
-   if(m.type==='room'){currentRoom=m.code;onlinePlayers=m.players||[];renderLobby()}
+   if(m.type==='room'){currentRoom=m.code;onlinePlayers=m.players||[];window.roomIsHost=!!m.isHost;renderLobby()}
    if(m.type==='players'){onlinePlayers=m.players||[];renderLobby()}
    if(m.type==='error'){status.textContent=m.message}
-   if(m.type==='start'){status.textContent='Комната готова. Следующий этап — синхронизация боя.'}
+   if(m.type==='start'){
+    gameMode='multiplayer';
+    startStage();
+    playing=true;
+    document.getElementById('overlay').classList.add('hidden');
+    // The server starts every client's local match together; gameplay state sync is a separate next step.
+   }
   };
   socket.onerror=()=>status.textContent='Не удалось подключиться. Сервер ещё не размещён или недоступен.';
   socket.onclose=()=>{};
@@ -148,9 +154,11 @@ function connectRoom(code){
 }
 function renderLobby(){
  const panel=document.getElementById('panel');
- panel.innerHTML=`<h1>КОМНАТА ${currentRoom}</h1><p>Игроки: ${onlinePlayers.length}/3</p><p>${onlinePlayers.map((p,i)=>`${i+1}. ${p}`).join('<br>')}</p><p class="small">Отправь код друзьям. Лобби поддерживает до 3 подключений.</p><button class="action" id="copyRoom">КОПИРОВАТЬ КОД</button><button class="action" id="leaveRoom">ВЫЙТИ</button>`;
+ const isHost=window.roomIsHost===true;
+ panel.innerHTML=`<h1>КОМНАТА ${currentRoom}</h1><p>Игроки: ${onlinePlayers.length}/3</p><p>${onlinePlayers.map((p,i)=>`${i+1}. ${p}`).join('<br>')}</p><p class="small">Отправь код друзьям. Создатель комнаты запускает матч для всех.</p><button class="action" id="copyRoom">КОПИРОВАТЬ КОД</button>${isHost?'<button class="action" id="startOnline">НАЧАТЬ ИГРУ</button>':'<p class="small">Ожидание запуска от создателя комнаты…</p>'}<button class="action" id="leaveRoom">ВЫЙТИ</button>`;
  document.getElementById('copyRoom').onclick=()=>navigator.clipboard?.writeText(currentRoom);
- document.getElementById('leaveRoom').onclick=()=>{if(socket)socket.close();showOnline()};
+ if(isHost)document.getElementById('startOnline').onclick=()=>{if(socket&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'start'}));};
+ document.getElementById('leaveRoom').onclick=()=>{window.roomIsHost=false;if(socket)socket.close();showOnline()};
 }
 
 document.getElementById('settings').onclick=settings;document.getElementById('openSettings').onclick=settings;document.getElementById('start')?.addEventListener('click',start);document.getElementById('soloMode')?.addEventListener('click',start);document.getElementById('multiMode')?.addEventListener('click',showOnline);
