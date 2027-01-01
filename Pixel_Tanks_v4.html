@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#10160f"><title>Pixel Tanks — Dendy</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#10160f;color:#f5edc7;font-family:monospace;touch-action:none}
+#app{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:7px}
+header{width:min(97vw,650px);display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:bold}
+#topbuttons{display:flex;gap:5px}#settings{font-size:11px;padding:5px 8px}
+#game{width:min(97vw, min(650px, calc(100vh - 190px)));height:auto;aspect-ratio:1;border:5px solid #b4a66b;background:#283b2b;image-rendering:pixelated;box-shadow:0 0 0 4px #070a06;touch-action:none}
+#controls{width:min(97vw,650px);display:flex;justify-content:space-between;align-items:center;gap:15px;user-select:none}
+#pad{display:grid;grid-template-columns:54px 54px 54px;grid-template-rows:43px 43px 43px;gap:3px}
+button{border:2px solid #c8bd80;background:#35432d;color:#fff3bd;border-radius:6px;font:bold 16px monospace;touch-action:none;user-select:none}
+button:active,.pressed{background:#77894e;transform:scale(.96)}
+#up{grid-column:2}#left{grid-column:1;grid-row:2}#down{grid-column:2;grid-row:2}#right{grid-column:3;grid-row:2}
+#fire{width:88px;height:88px;border-radius:50%;background:#873d2e;border-color:#e7a16d;font-size:14px}
+#hint{font-size:10px;color:#c6c99e;text-align:center}
+#overlay{position:fixed;inset:0;background:#080d08ed;display:flex;align-items:center;justify-content:center;padding:16px;z-index:5}
+#panel{width:min(92vw,410px);background:#293a29;border:4px solid #c6b978;padding:18px;text-align:center;box-shadow:7px 7px #060906}
+h1{color:#f4d879;font-size:25px;margin:0 0 10px}p{line-height:1.45;color:#e4e4c5;font-size:13px}
+.action{padding:12px 18px;font-size:15px;background:#80552d;border-color:#e5c47b;margin:4px}
+select{background:#172317;color:#f5edc7;border:2px solid #b9ad76;padding:9px;font:14px monospace;width:100%;margin:8px 0}
+.small{font-size:10px;color:#b9c18d}.hidden{display:none!important}
+body.pc #controls{display:none}body.phone #controls{display:flex}
+@media(max-height:570px){#app{gap:3px}#game{width:min(78vh,95vw)}#pad{grid-template-columns:45px 45px 45px;grid-template-rows:35px 35px 35px}#fire{width:74px;height:74px}}
+</style></head>
+<body class="phone"><div id="app">
+<header><span>PIXEL TANKS · DENDY</span><span id="stats">ЭТАП 1 · ♥ 3 · 0/10</span><div id="topbuttons"><button id="settings">⚙ НАСТРОЙКИ</button></div></header>
+<canvas id="game" width="544" height="544"></canvas>
+<div id="controls"><div id="pad"><button id="up">▲</button><button id="left">◀</button><button id="down">▼</button><button id="right">▶</button></div><button id="fire">ОГОНЬ</button></div>
+<div id="hint">Защити базу 🦅 · кирпич выдерживает 3 попадания · бонус за 5 танков</div></div>
+<div id="overlay"><div id="panel"><h1>PIXEL TANKS</h1><p>Танковая битва в стиле классических 8-bit игр.<br>Выбери режим.</p><button class="action" id="soloMode">ОДИНОЧНАЯ ИГРА</button><button class="action" id="multiMode">МУЛЬТИПЛЕЕР ОНЛАЙН</button><button class="action" id="openSettings">⚙ НАСТРОЙКИ</button><p class="small">Клавиатура: WASD / стрелки + пробел</p></div></div>
+<script>
+const cv=document.getElementById('game'),c=cv.getContext('2d'),stats=document.getElementById('stats');
+c.imageSmoothingEnabled=false;
+const N=17,S=32,W=N*S,H=N*S,BRICK=1,STEEL=2,WATER=3,FOREST=4,ICE=5;
+let gameMode='solo',grid,brickHP,player,enemies=[],bullets=[],fx=[],bonus=null,level=1,lives=3,score=0,kills=0,stageKills=0,spawned=0,limit=5,spawnWait=0,frame=0,playing=false,keys={},baseSafe=0,mode='phone',audio=null,soundOn=true,upgrade=1,shield=0,engineOsc=null,engineGain=null;
+const dirs={up:[0,-1],right:[1,0],down:[0,1],left:[-1,0]};
+function getAudio(){audio ||= new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume();return audio}
+function setEngine(on){if(!soundOn){if(engineGain)engineGain.gain.setTargetAtTime(0,audio.currentTime,.04);return}try{let a=getAudio();if(on&&!engineOsc){engineOsc=a.createOscillator();engineGain=a.createGain();engineOsc.type='sawtooth';engineOsc.frequency.value=58;engineGain.gain.value=0;engineOsc.connect(engineGain);engineGain.connect(a.destination);engineOsc.start()}if(engineGain)engineGain.gain.setTargetAtTime(on ? .018 : 0,a.currentTime,.06)}catch(e){}}
+function sound(type){if(!soundOn)return;try{getAudio();if(audio.state==='suspended')audio.resume();let o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;let f={shot:420,boom:95,bonus:760,hit:160,stage:560}[type]||300;o.type=type==='boom'?'sawtooth':'square';o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(Math.max(45,f*.45),t+.13);g.gain.setValueAtTime(.07,t);g.gain.exponentialRampToValueAtTime(.001,t+.16);o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+.17);}catch(e){}}
+function blank(){grid=Array.from({length:N},()=>Array(N).fill(0));brickHP=Array.from({length:N},()=>Array(N).fill(0))}
+function put(x,y,t){if(x>=0&&x<N&&y>=0&&y<N){grid[y][x]=t;if(t===BRICK)brickHP[y][x]=3}}
+function buildMap(){
+ blank();
+ // More spacious, symmetrical Dendy-inspired arena
+ for(let y=2;y<=5;y++){put(2,y,BRICK);put(3,y,BRICK);put(13,y,BRICK);put(14,y,BRICK)}
+ for(let x=6;x<=10;x++){put(x,3,STEEL);put(x,7,BRICK);put(x,10,BRICK)}
+ for(let y=5;y<=8;y++){put(5,y,BRICK);put(11,y,BRICK)}
+ for(let x of [0,1,4,12,15,16]){put(x,9,FOREST);put(x,10,FOREST)}
+ for(let x=6;x<=10;x++)put(x,5,WATER);
+ for(let y=6;y<=8;y++){put(7,y,WATER);put(9,y,WATER)}
+ for(let x of [3,4,12,13]){put(x,12,ICE);put(x,13,ICE)}
+ // Base fortress at bottom centre
+ for(let [x,y] of [[6,14],[7,14],[9,14],[10,14],[6,15],[10,15],[6,16],[7,16],[9,16],[10,16]])put(x,y,BRICK);
+ put(8,16,0);
+ // Steel guard plates around outer corners
+ for(let [x,y] of [[0,0],[16,0],[0,16],[16,16]])put(x,y,STEEL);
+}
+function makeTank(x,y,enemy=false){return{x,y,dir:enemy?'down':'up',enemy,hp:1,cool:0,speed:enemy?0.62:1.05,alive:true,kind:0,turn:0}}
+function start(){gameMode='solo';limit=5;level=1;lives=3;score=0;kills=0;upgrade=1;shield=0;startStage();playing=true;document.getElementById('overlay').classList.add('hidden')}
+function startStage(){buildMap();enemies=[];bullets=[];fx=[];bonus=null;spawned=0;stageKills=0;spawnWait=25;player=makeTank(8*S,13*S);player.inv=120;refresh()}
+function refresh(){stats.textContent=`ЭТАП ${level} · ♥ ${lives} · ${score} · ВРАГИ ${Math.max(0,limit-spawned)+enemies.length}`;}
+function tileSolid(x,y){if(x<0||y<0||x>=N||y>=N)return true;let t=grid[y][x];return t===BRICK||t===STEEL||t===WATER}
+function blocked(x,y){let x0=Math.floor((x+3)/S),x1=Math.floor((x+28)/S),y0=Math.floor((y+3)/S),y1=Math.floor((y+28)/S);for(let yy=y0;yy<=y1;yy++)for(let xx=x0;xx<=x1;xx++)if(tileSolid(xx,yy))return true;return false}
+function collides(t,x,y){if(blocked(x,y))return true;for(let e of [player,...enemies])if(e&&e!==t&&e.alive&&Math.abs(x-e.x)<27&&Math.abs(y-e.y)<27)return true;return false}
+function move(t,d,amt){t.dir=d;let [dx,dy]=dirs[d],nx=t.x+dx*amt,ny=t.y+dy*amt;if(!collides(t,nx,ny)){t.x=nx;t.y=ny}}
+function fire(t){if(frame-t.cool<24)return;t.cool=frame;sound('shot');let [dx,dy]=dirs[t.dir];let speed=4.4;for(let n=0;n<(t.enemy?1:upgrade);n++)bullets.push({x:t.x+16+dx*15,y:t.y+16+dy*15,dx:dx*speed,dy:dy*speed,enemy:t.enemy,life:110})}
+function spawn(){if(spawned>=limit)return;let spots=[[1,0],[8,0],[15,0]],startIndex=spawned%spots.length;for(let n=0;n<spots.length;n++){let p=spots[(startIndex+n)%spots.length],e=makeTank(p[0]*S,p[1]*S,true);e.kind=spawned%4;e.hp=e.kind===3?3:e.kind===2?2:1;e.speed=e.kind===1?.82:e.kind===2?.48:.62;if(!collides(e,e.x,e.y)&&!blocked(e.x,e.y)){enemies.push(e);spawned++;return}}spawnWait=20}
+function burst(x,y,color,n=10){for(let i=0;i<n;i++)fx.push({x,y,dx:(Math.random()-.5)*3.8,dy:(Math.random()-.5)*3.8,life:20,color})}
+function damageBase(){if(baseSafe>0)return;baseSafe=999;playing=false;sound('boom');burst(8*S+16,16*S+16,'#e6b34e',25);showEnd(false,'БАЗА С ОРЛОМ УНИЧТОЖЕНА!')}
+function loseLife(){if(player.inv>0||shield>0)return;lives--;sound('hit');burst(player.x+16,player.y+16,'#f4dc86',15);if(lives<=0){playing=false;showEnd(false,'Танки закончились!');return}player.x=8*S;player.y=13*S;player.dir='up';player.inv=110}
+function spawnBonus(){if(bonus)return;let choices=[];for(let y=2;y<14;y++)for(let x=1;x<16;x++)if(!tileSolid(x,y))choices.push([x,y]);let p=choices[Math.floor(Math.random()*choices.length)];bonus={x:p[0]*S+8,y:p[1]*S+8,type:(Math.floor(kills/5)-1)%3,life:600};sound('bonus')}
+function collect(){if(!bonus)return;if(Math.abs(player.x+16-bonus.x)<24&&Math.abs(player.y+16-bonus.y)<24){if(bonus.type===0)upgrade=Math.min(3,upgrade+1);if(bonus.type===1){shield=600;player.inv=600}if(bonus.type===2){for(let y=14;y<17;y++)for(let x=6;x<=10;x++)if((x===6||x===10||y===16)&&!(x===8&&y===16))grid[y][x]=STEEL;}score+=500;burst(bonus.x,bonus.y,'#ffe36b',20);sound('bonus');bonus=null}}
+function update(){
+ if(!playing)return;frame++;if(player.inv>0)player.inv--;if(shield>0)shield--;
+ let d=['up','left','down','right'].find(k=>keys[k]);if(d)move(player,d,player.speed);setEngine(!!d);if(keys.fire)fire(player);
+ if(spawned<limit&&--spawnWait<=0){spawn();spawnWait=145}
+ for(let e of enemies){e.turn--;if(e.turn<=0){let dx=(8*S-e.x),dy=(16*S-e.y);e.dir=Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up');e.turn=35+Math.random()*25}let ox=e.x,oy=e.y;move(e,e.dir,e.speed);if(ox===e.x&&oy===e.y){e.dir=['down','left','right'][Math.floor(Math.random()*3)];e.turn=18}if(Math.random()<.026)fire(e)}
+ for(let i=bullets.length-1;i>=0;i--){let b=bullets[i];b.x+=b.dx;b.y+=b.dy;b.life--;let remove=b.life<=0||b.x<0||b.y<0||b.x>=W||b.y>=H;let tx=Math.floor(b.x/S),ty=Math.floor(b.y/S);
+ if(!remove&&tx>=0&&ty>=0&&tx<N&&ty<N){let t=grid[ty][tx];if(t===BRICK){brickHP[ty][tx]=Math.max(0,brickHP[ty][tx]-1);if(brickHP[ty][tx]===0){grid[ty][tx]=0;burst(tx*S+16,ty*S+16,'#c47b4d',8)}else{burst(tx*S+16,ty*S+16,'#e6a16c',3)}remove=true}else if(t===STEEL||t===WATER)remove=true}
+ if(!remove&&!b.enemy){for(let e of enemies)if(e.alive&&b.x>e.x+2&&b.x<e.x+30&&b.y>e.y+2&&b.y<e.y+30){e.hp--;remove=true;if(e.hp<=0){e.alive=false;kills++;stageKills++;score+=100;burst(e.x+16,e.y+16,'#dc8748',15);sound('boom');if(kills%5===0)spawnBonus()}break}}
+ if(!remove&&b.enemy&&b.x>player.x+2&&b.x<player.x+30&&b.y>player.y+2&&b.y<player.y+30){remove=true;loseLife()}
+ // enemy bullets striking the eagle's tile destroy the base
+ if(!remove&&b.enemy&&tx===8&&ty===16){remove=true;damageBase()}
+ if(remove)bullets.splice(i,1)}
+ collect();if(bonus&&--bonus.life<=0)bonus=null;
+ for(let i=fx.length-1;i>=0;i--){let p=fx[i];p.x+=p.dx;p.y+=p.dy;p.life--;if(p.life<=0)fx.splice(i,1)}
+ enemies=enemies.filter(e=>e.alive);
+ if(spawned>=limit&&enemies.length===0){if(level>=35){playing=false;showEnd(true,'Ты прошёл все 35 этапов!')}else{level++;sound('stage');startStage()}}
+ refresh();
+}
+function brick(x,y){let px=x*S,py=y*S;c.fillStyle='#a65332';c.fillRect(px,py,S,S);c.fillStyle='#dc8c56';c.fillRect(px+1,py+2,14,6);c.fillRect(px+17,py+2,14,6);c.fillRect(px+8,py+11,15,7);c.fillRect(px+1,py+21,14,8);c.fillRect(px+17,py+21,14,8);c.fillStyle='#713c2b';c.fillRect(px+15,py+2,2,7);c.fillRect(px+7,py+11,2,7)}
+function drawTile(x,y,t){let px=x*S,py=y*S;if(t===BRICK){brick(x,y);c.fillStyle='#ffe0a0';c.font='bold 8px monospace';c.fillText(String(brickHP[y][x]),px+25,py+9)}if(t===STEEL){c.fillStyle='#77817b';c.fillRect(px,py,S,S);c.fillStyle='#c2c9b3';c.fillRect(px+3,py+3,26,26);c.fillStyle='#67736d';c.fillRect(px+8,py+8,16,16);c.fillStyle='#e1dfbd';for(let [a,b] of [[5,5],[24,5],[5,24],[24,24]])c.fillRect(px+a,py+b,3,3)}if(t===WATER){c.fillStyle='#244c88';c.fillRect(px,py,S,S);c.fillStyle='#6da3d0';c.fillRect(px+3,py+7,13,3);c.fillRect(px+17,py+20,12,3);c.fillRect(px+5,py+26,10,2)}if(t===FOREST){c.fillStyle='#283c25';c.fillRect(px,py,S,S);c.fillStyle='#376e31';c.fillRect(px+3,py+7,26,22);c.fillStyle='#599247';c.fillRect(px+8,py+2,16,25)}if(t===ICE){c.fillStyle='#a7c6c4';c.fillRect(px,py,S,S);c.fillStyle='#e0eee0';c.fillRect(px+4,py+5,17,3);c.fillRect(px+14,py+20,13,3)}}
+function drawTank(t){c.save();c.translate(Math.round(t.x)+16,Math.round(t.y)+16);c.rotate(({up:0,right:Math.PI/2,down:Math.PI,left:-Math.PI/2})[t.dir]);c.translate(-16,-16);let body=t.enemy?(t.kind===3?'#b7a64d':t.kind===1?'#c87536':'#a84a37'):'#86a94e';c.fillStyle='#252b22';c.fillRect(1,3,7,26);c.fillRect(26,3,7,26);c.fillStyle='#c0c6a3';for(let y=5;y<28;y+=7){c.fillRect(2,y,5,3);c.fillRect(27,y,5,3)}c.fillStyle=body;c.fillRect(7,2,18,28);c.fillStyle=t.enemy?'#e5a65b':'#c5db80';c.fillRect(10,7,12,17);c.fillStyle='#293326';c.fillRect(13,11,6,9);c.fillStyle='#e4d9a0';c.fillRect(14,0,4,17);c.fillStyle='#414b34';c.fillRect(15,0,2,14);c.restore()}
+function drawBase(){let x=8*S,y=16*S;c.fillStyle='#d7c17b';c.fillRect(x+3,y+3,26,26);c.fillStyle='#3f5634';c.fillRect(x+7,y+7,18,18);c.fillStyle='#f1e3a9';c.fillRect(x+14,y+1,4,12);c.fillStyle='#e0b84e';c.beginPath();c.moveTo(x+18,y+2);c.lineTo(x+29,y+7);c.lineTo(x+18,y+12);c.fill();c.fillStyle='#f7e7b4';c.font='bold 7px monospace';c.fillText('EAGLE',x+4,y+36)}
+function draw(){
+ c.fillStyle='#293d2b';c.fillRect(0,0,W,H);
+ for(let y=0;y<N;y++)for(let x=0;x<N;x++){c.fillStyle=((x+y)%2)?'#31452f':'#2c402b';c.fillRect(x*S,y*S,S,S);drawTile(x,y,grid[y][x])}
+ drawBase();
+ // forest overlays tanks and bullets for classic camouflage effect
+ for(let e of enemies)drawTank(e);
+ if(player&&!(player.inv>0&&Math.floor(frame/5)%2===0))drawTank(player);
+ for(let b of bullets){c.fillStyle=b.enemy?'#ffad62':'#fff0a1';c.fillRect(b.x-3,b.y-3,6,6);c.fillStyle='#fff';c.fillRect(b.x-1,b.y-1,2,2)}
+ if(bonus){let colors=['#f5df55','#d7e9e9','#e68c4d'];c.fillStyle=colors[bonus.type];c.fillRect(bonus.x-10,bonus.y-10,20,20);c.fillStyle='#493b24';c.font='bold 16px monospace';c.fillText(['★','⬟','✚'][bonus.type],bonus.x-7,bonus.y+6);c.strokeStyle='#fff0a0';c.strokeRect(bonus.x-13,bonus.y-13,26,26)}
+ for(let p of fx){c.globalAlpha=Math.max(0,p.life/20);c.fillStyle=p.color;c.fillRect(p.x,p.y,3,3)}c.globalAlpha=1;
+ if(shield>0){c.strokeStyle='#8be4ed';c.lineWidth=2;c.beginPath();c.arc(player.x+16,player.y+16,21,0,Math.PI*2);c.stroke()}
+}
+function showEnd(win,msg){document.getElementById('panel').innerHTML=`<h1>${win?'ПОБЕДА!':'ИГРА ОКОНЧЕНА'}</h1><p>${msg}</p><p class="small">Счёт: ${score} · Уничтожено: ${kills}</p><button class="action" id="again">ИГРАТЬ СНОВА</button><button class="action" id="endSettings">⚙ НАСТРОЙКИ</button>`;document.getElementById('overlay').classList.remove('hidden');document.getElementById('again').onclick=start;document.getElementById('endSettings').onclick=settings}
+function settings(){playing=false;document.getElementById('panel').innerHTML=`<h1>НАСТРОЙКИ</h1><p>Выбери управление</p><select id="mode"><option value="phone" ${mode==='phone'?'selected':''}>Телефон — сенсорные кнопки</option><option value="pc" ${mode==='pc'?'selected':''}>ПК — клавиатура</option></select><p>Звук</p><select id="sound"><option value="on" ${soundOn?'selected':''}>Включён</option><option value="off" ${!soundOn?'selected':''}>Выключен</option></select><button class="action" id="save">СОХРАНИТЬ</button><button class="action" id="back">НАЗАД</button>`;document.getElementById('overlay').classList.remove('hidden');document.getElementById('save').onclick=()=>{mode=document.getElementById('mode').value;soundOn=document.getElementById('sound').value==='on';document.body.className=mode;document.getElementById('overlay').classList.add('hidden');playing=true};document.getElementById('back').onclick=()=>{document.getElementById('overlay').classList.add('hidden');playing=true}}
+
+let socket=null, currentRoom='', onlinePlayers=[];
+function showMenu(){
+ playing=false;setEngine(false);
+ document.getElementById('panel').innerHTML=`<h1>PIXEL TANKS</h1><p>Выбери режим игры.</p><button class="action" id="soloMode">ОДИНОЧНАЯ ИГРА</button><button class="action" id="multiMode">МУЛЬТИПЛЕЕР ОНЛАЙН</button><button class="action" id="openSettings">⚙ НАСТРОЙКИ</button><p class="small">WASD / стрелки + пробел</p>`;
+ document.getElementById('overlay').classList.remove('hidden');
+ document.getElementById('soloMode').onclick=start;
+ document.getElementById('multiMode').onclick=showOnline;
+ document.getElementById('openSettings').onclick=settings;
+}
+function showOnline(){
+ playing=false;
+ document.getElementById('panel').innerHTML=`<h1>ОНЛАЙН</h1><p>Создай комнату или введи код друга.</p><input id="roomCode" maxlength="6" placeholder="КОД КОМНАТЫ" style="width:100%;padding:12px;background:#172317;color:#fff;border:2px solid #b9ad76;font:16px monospace;text-align:center;text-transform:uppercase"><button class="action" id="createRoom">СОЗДАТЬ КОМНАТУ</button><button class="action" id="joinRoom">ВОЙТИ ПО КОДУ</button><p id="netStatus" class="small">Подключение к серверу будет доступно после размещения server.js в интернете.</p><button class="action" id="menuBack">НАЗАД</button>`;
+ document.getElementById('overlay').classList.remove('hidden');
+ document.getElementById('createRoom').onclick=()=>connectRoom('');
+ document.getElementById('joinRoom').onclick=()=>connectRoom(document.getElementById('roomCode').value.trim().toUpperCase());
+ document.getElementById('menuBack').onclick=showMenu;
+}
+function connectRoom(code){
+ const status=document.getElementById('netStatus');
+ const proto=location.protocol==='https:'?'wss:':'ws:';
+ const url=`${proto}//${location.host}`;
+ try{
+  if(socket)socket.close();
+  socket=new WebSocket(url);
+  socket.onopen=()=>socket.send(JSON.stringify({type:code?'join':'create',code}));
+  socket.onmessage=(ev)=>{
+   let m;try{m=JSON.parse(ev.data)}catch{return}
+   if(m.type==='room'){currentRoom=m.code;onlinePlayers=m.players||[];renderLobby()}
+   if(m.type==='players'){onlinePlayers=m.players||[];renderLobby()}
+   if(m.type==='error'){status.textContent=m.message}
+   if(m.type==='start'){status.textContent='Комната готова. Следующий этап — синхронизация боя.'}
+  };
+  socket.onerror=()=>status.textContent='Не удалось подключиться. Сервер ещё не размещён или недоступен.';
+  socket.onclose=()=>{};
+ }catch(e){status.textContent='Ошибка подключения: '+e.message}
+}
+function renderLobby(){
+ const panel=document.getElementById('panel');
+ panel.innerHTML=`<h1>КОМНАТА ${currentRoom}</h1><p>Игроки: ${onlinePlayers.length}/3</p><p>${onlinePlayers.map((p,i)=>`${i+1}. ${p}`).join('<br>')}</p><p class="small">Отправь код друзьям. Лобби поддерживает до 3 подключений.</p><button class="action" id="copyRoom">КОПИРОВАТЬ КОД</button><button class="action" id="leaveRoom">ВЫЙТИ</button>`;
+ document.getElementById('copyRoom').onclick=()=>navigator.clipboard?.writeText(currentRoom);
+ document.getElementById('leaveRoom').onclick=()=>{if(socket)socket.close();showOnline()};
+}
+
+document.getElementById('settings').onclick=settings;document.getElementById('openSettings').onclick=settings;document.getElementById('start')?.addEventListener('click',start);document.getElementById('soloMode')?.addEventListener('click',start);document.getElementById('multiMode')?.addEventListener('click',showOnline);
+for(let id of ['up','down','left','right','fire']){let el=document.getElementById(id),k=id==='fire'?'fire':id;el.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=true;el.classList.add('pressed');el.setPointerCapture(e.pointerId)});for(let ev of ['pointerup','pointercancel','lostpointercapture'])el.addEventListener(ev,()=>{keys[k]=false;el.classList.remove('pressed')})}
+const km={ArrowUp:'up',w:'up',ArrowDown:'down',s:'down',ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right',' ':'fire'};
+window.addEventListener('keydown',e=>{if(km[e.key]){keys[km[e.key]]=true;e.preventDefault()}});window.addEventListener('keyup',e=>{if(km[e.key])keys[km[e.key]]=false});
+buildMap();player=makeTank(8*S,13*S);showMenu();draw();function loop(){update();draw();requestAnimationFrame(loop)}requestAnimationFrame(loop);
+</script></body></html>
